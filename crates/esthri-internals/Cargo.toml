@@ -21,10 +21,10 @@ blocking = []
 [dependencies]
 hyper = { workspace = true }
 [dependencies.hyper-tls]
-version = "0.5"
+version = "0.6"
 optional = true
 
 [dependencies.hyper-rustls]
-version = "=0.23"
+version = "=0.24"
 optional = true
 features = ["webpki-roots"]
