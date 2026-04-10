@@ -13,7 +13,7 @@
 pub use std::error::Error as StdError;
 use std::path::StripPrefixError;
 
-use aws_sdk_s3::error::BuildError;
+use aws_sdk_s3::error::{BuildError, ProvideErrorMetadata};
 use aws_sdk_s3::operation::abort_multipart_upload::AbortMultipartUploadError;
 use aws_sdk_s3::operation::complete_multipart_upload::CompleteMultipartUploadError;
 use aws_sdk_s3::operation::copy_object::CopyObjectError;
@@ -26,9 +26,11 @@ use aws_sdk_s3::operation::head_object::HeadObjectError;
 use aws_sdk_s3::operation::list_objects_v2::ListObjectsV2Error;
 use aws_sdk_s3::operation::put_object::PutObjectError;
 use aws_sdk_s3::operation::upload_part::UploadPartError;
+use aws_sdk_s3::operation::{RequestId, RequestIdExt};
 use aws_sdk_s3::presigning::PresigningConfigError;
 use chrono::ParseError;
 use glob::PatternError;
+use std::fmt;
 use tokio::task::JoinError;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -58,17 +60,17 @@ pub enum Error {
     #[error("a read of zero occured")]
     ReadZero,
 
-    #[error(transparent)]
-    UploadPartFailed(#[from] Box<UploadPartError>),
+    #[error(fmt = s3_error_to_string)]
+    UploadPartFailed(Box<UploadPartError>),
 
-    #[error(transparent)]
-    CompletedMultipartUploadFailed(#[from] Box<CompleteMultipartUploadError>),
+    #[error(fmt = s3_error_to_string)]
+    CompletedMultipartUploadFailed(Box<CompleteMultipartUploadError>),
 
-    #[error(transparent)]
-    PutObjectFailed(#[from] Box<PutObjectError>),
+    #[error(fmt = s3_error_to_string)]
+    PutObjectFailed(Box<PutObjectError>),
 
-    #[error(transparent)]
-    CreateMultipartUploadFailed(#[from] Box<CreateMultipartUploadError>),
+    #[error(fmt = s3_error_to_string)]
+    CreateMultipartUploadFailed(Box<CreateMultipartUploadError>),
 
     #[error("did not expect body field of GetObjectOutput to be none")]
     GetObjectOutputBodyNone,
@@ -95,8 +97,8 @@ pub enum Error {
     #[error(transparent)]
     WalkDirFailed(#[from] walkdir::Error),
 
-    #[error(transparent)]
-    CopyObjectFailed(#[from] Box<CopyObjectError>),
+    #[error(fmt = s3_error_to_string)]
+    CopyObjectFailed(Box<CopyObjectError>),
 
     #[error("list objects failed on prefix {prefix}: {source}")]
     ListObjectsFailed {
@@ -105,8 +107,8 @@ pub enum Error {
         source: Box<ListObjectsV2Error>,
     },
 
-    #[error(transparent)]
-    AbortMultipartUploadFailed(#[from] Box<AbortMultipartUploadError>),
+    #[error(fmt = s3_error_to_string)]
+    AbortMultipartUploadFailed(Box<AbortMultipartUploadError>),
 
     #[error(transparent)]
     BuildError(#[from] BuildError),
@@ -114,14 +116,14 @@ pub enum Error {
     #[error(transparent)]
     StripPrefixFailed(#[from] StripPrefixError),
 
-    #[error(transparent)]
-    GetObjectFailed(#[from] Box<GetObjectError>),
+    #[error(fmt = s3_error_to_string)]
+    GetObjectFailed(Box<GetObjectError>),
 
-    #[error(transparent)]
-    DeleteObjectFailed(#[from] Box<DeleteObjectError>),
+    #[error(fmt = s3_error_to_string)]
+    DeleteObjectFailed(Box<DeleteObjectError>),
 
-    #[error(transparent)]
-    DeleteObjectsFailed(#[from] Box<DeleteObjectsError>),
+    #[error(fmt = s3_error_to_string)]
+    DeleteObjectsFailed(Box<DeleteObjectsError>),
 
     #[error("invalid key, did not exist remotely: {0}")]
     GetObjectInvalidKey(String),
@@ -132,8 +134,8 @@ pub enum Error {
     #[error("remote object sized changed while reading")]
     GetObjectSizeChanged,
 
-    #[error(transparent)]
-    GetBucketLocationFailed(#[from] Box<GetBucketLocationError>),
+    #[error(fmt = s3_error_to_string)]
+    GetBucketLocationFailed(Box<GetBucketLocationError>),
 
     #[error(transparent)]
     IoError(#[from] std::io::Error),
@@ -194,4 +196,27 @@ impl From<Error> for std::io::Error {
             other => std::io::Error::new(std::io::ErrorKind::Other, other),
         }
     }
+}
+
+#[allow(clippy::borrowed_box)] // &T does not work
+fn s3_error_to_string<T: ProvideErrorMetadata>(
+    out: &Box<T>,
+    formatter: &mut fmt::Formatter,
+) -> fmt::Result {
+    let mut error_out = vec![];
+    let meta = out.meta();
+    if let Some(code) = meta.code() {
+        error_out.push(format!("Code: {code}"));
+    }
+    if let Some(message) = meta.message() {
+        error_out.push(format!("Message: {message}"));
+    }
+    if let Some(request_id) = meta.request_id() {
+        error_out.push(format!("Request ID: {request_id}"));
+    }
+    if let Some(extended_request_id) = meta.extended_request_id() {
+        error_out.push(format!("Extended Request ID: {extended_request_id}"));
+    }
+    let errstr = error_out.join(", ");
+    write!(formatter, "{errstr}")
 }
