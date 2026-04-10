@@ -36,7 +36,7 @@ parking_lot = "0.12"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
-thiserror = "1"
+thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "sync", "parking_lot", "rt", "macros"] }
 tokio-retry = "0.3"
 tokio-stream = "0.1"
