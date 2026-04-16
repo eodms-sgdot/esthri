@@ -35,6 +35,8 @@ pub const CONCURRENT_SYNC_TASKS: u16 = 4;
 pub const REQUEST_RETRIES: u16 = 5;
 /// The default number of concurrent tasks run when writing download data to disk.
 pub const CONCURRENT_WRITER_TASKS: u16 = 1;
+/// The default size of ranged gets
+pub const RANGED_GET_SIZE: u64 = 8 * 1024 * 1024;
 /// Holds configuration information for the library.
 #[derive(Debug, Deserialize)]
 pub struct Config {
@@ -56,6 +58,8 @@ pub struct Config {
     concurrent_writer_tasks: ConcurrentWriterTasks,
     #[serde(default)]
     temp_dir_path: TempDirPath,
+    #[serde(default)]
+    ranged_get_size: RangeGetSize,
 }
 
 /// Wrapper type for [TEMP_DIR_PATH] which allows [Config::temp_dir_path()] to bind a default
@@ -169,6 +173,18 @@ impl Default for ConcurrentWriterTasks {
     }
 }
 
+/// Wrapper type for [RANGED_GET_SIZE] which allows [Config::ranged_get_size()] to
+/// bind a default value.
+#[derive(Debug, Deserialize)]
+#[serde(transparent)]
+struct RangeGetSize(u64);
+
+impl Default for RangeGetSize {
+    fn default() -> Self {
+        RangeGetSize(RANGED_GET_SIZE)
+    }
+}
+
 static CONFIG: OnceCell<Config> = OnceCell::new();
 
 const EXPECT_GLOBAL_CONFIG: &str = "failed to parse config from environment";
@@ -248,5 +264,10 @@ impl Config {
     /// [CONCURRENT_WRITER_TASKS].
     pub fn concurrent_writer_tasks(&self) -> usize {
         self.concurrent_writer_tasks.0 as usize
+    }
+
+    /// The size of ranged gets when downloading data from S3.  Defaults to [RANGED_GET_SIZE].
+    pub fn ranged_get_size(&self) -> u64 {
+        self.ranged_get_size.0
     }
 }
