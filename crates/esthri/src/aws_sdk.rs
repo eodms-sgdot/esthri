@@ -21,7 +21,6 @@ use std::{
 
 use aws_sdk_s3::error::SdkError;
 use aws_sdk_s3::operation::create_multipart_upload::CreateMultipartUploadOutput;
-use aws_sdk_s3::operation::get_object::GetObjectOutput;
 use aws_sdk_s3::operation::head_object::{HeadObjectError, HeadObjectOutput};
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
@@ -214,8 +213,9 @@ pub async fn get_object_request(
     bucket: &str,
     key: &str,
     range: Option<String>,
-) -> Result<GetObjectOutput> {
-    s3.get_object()
+) -> Result<GetObjectResponse> {
+    let gor = s3
+        .get_object()
         .bucket(bucket)
         .key(key)
         .set_range(range)
@@ -224,7 +224,12 @@ pub async fn get_object_request(
         .map_err(|e| match e {
             SdkError::ServiceError(error) => Error::GetObjectFailed(Box::new(error.into_err())),
             _ => Error::SdkError(e.to_string()),
-        })
+        })?;
+    Ok(GetObjectResponse {
+        stream: gor.body,
+        size: gor.content_length.unwrap_or_default(),
+        part: 1,
+    })
 }
 
 pub async fn complete_multipart_upload(
