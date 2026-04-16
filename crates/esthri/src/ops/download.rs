@@ -28,7 +28,7 @@ use tokio_util::io::{ReaderStream, StreamReader};
 use crate::{
     config::Config,
     errors::{Error, Result},
-    get_object_part_request, head_object_request,
+    get_object_part_request, get_object_request, head_object_request,
     opts::*,
     tempfile::TempFile,
     GetObjectResponse,
@@ -81,8 +81,7 @@ async fn download_streaming_internal<'a>(
     let obj_info = head_object_request(s3, bucket, key, Some(1))
         .await?
         .ok_or_else(|| Error::GetObjectInvalidKey(key.to_owned()))?;
-    let stream = download_streaming_helper(s3, bucket, key, obj_info.parts);
-
+    let stream = download_streaming_helper(s3, bucket, key, obj_info.parts, obj_info.size);
     if obj_info.is_esthri_compressed() && transparent_decompression {
         let src = StreamReader::new(stream);
         let dest = GzipDecoderReader::new(src);
@@ -92,7 +91,7 @@ async fn download_streaming_internal<'a>(
             Error::IoError,
         )))
     } else {
-        Ok(Box::pin(stream))
+        Ok(stream)
     }
 }
 
@@ -120,7 +119,7 @@ async fn download_file(
     };
 
     if transparent_decompression && obj_info.is_esthri_compressed() {
-        let stream = download_streaming_helper(s3, bucket, key, obj_info.parts);
+        let stream = download_streaming_helper(s3, bucket, key, obj_info.parts, obj_info.size);
         let mut src = StreamReader::new(stream);
         let mut dest = GzipDecoder::new(dest.file_mut());
         io::copy(&mut src, &mut dest).await?;
@@ -161,12 +160,34 @@ fn download_streaming_helper<'a>(
     bucket: &'a str,
     key: &'a str,
     parts: u64,
-) -> impl Stream<Item = Result<Bytes>> + 'a {
-    stream::iter(1..=parts)
-        .map(move |part| get_object_part_request(s3, bucket, key, part as i64))
-        .buffered(Config::global().concurrent_downloader_tasks())
-        .map_ok(GetObjectResponse::into_stream)
-        .try_flatten()
+    size: i64,
+) -> Pin<Box<dyn Stream<Item = Result<Bytes>> + Send + 'a>> {
+    if parts == 1 {
+        let range_get_size = Config::global().ranged_get_size();
+        // split the range into chunks of size 5mb, which is the minimum part size for multipart uploads, and stream them sequentially
+        let ranges = (0..size)
+            .step_by(range_get_size as usize)
+            .map(|start| {
+                let end = std::cmp::min(start + range_get_size as i64 - 1, size - 1);
+                format!("bytes={}-{}", start, end)
+            })
+            .collect::<Vec<_>>();
+        Box::pin(
+            stream::iter(ranges)
+                .map(move |range| get_object_request(s3, bucket, key, Some(range)))
+                .buffered(Config::global().concurrent_downloader_tasks())
+                .map_ok(GetObjectResponse::into_stream)
+                .try_flatten(),
+        )
+    } else {
+        Box::pin(
+            stream::iter(1..=parts)
+                .map(move |part| get_object_part_request(s3, bucket, key, part as i64))
+                .buffered(Config::global().concurrent_downloader_tasks())
+                .map_ok(|res| res.into_stream())
+                .try_flatten(),
+        )
+    }
 }
 
 /// like download_streaming_helper but the requests are not in order and the part
